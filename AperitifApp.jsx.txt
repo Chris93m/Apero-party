@@ -1,0 +1,640 @@
+import { useState, useRef, useEffect } from "react";
+
+// ─────────────────────────────────────────────────────────────────────────────
+//  CONFIG — modifiez ici
+// ─────────────────────────────────────────────────────────────────────────────
+const HOST_PIN = "1234";
+
+const CATEGORIES = [
+  { id: "champagne",   label: "🥂 Champagne & Bulles", alcohol: true  },
+  { id: "vin_blanc",   label: "🍾 Vin Blanc",           alcohol: true  },
+  { id: "vin_rouge",   label: "🍷 Vin Rouge",           alcohol: true  },
+  { id: "cocktail",    label: "🍹 Cocktails maison",    alcohol: true  },
+  { id: "biere",       label: "🍺 Bière",               alcohol: true  },
+  { id: "sans_alcool", label: "✨ Sans Alcool",         alcohol: false },
+  { id: "jus",         label: "🍊 Jus & Smoothies",    alcohol: false },
+  { id: "eau",         label: "💧 Eaux & Sodas",        alcohol: false },
+];
+
+const BOTTLE_EMOJIS = ["🥂","🍾","🍷","🍹","🍺","✨","🍊","💧","🫧","🧃","🍫","🧊","🫗","🍸","🧉"];
+
+// Champs :
+//   stock    = nb de bouteilles entières disponibles (géré manuellement par l'hôte)
+//   open     = true si une bouteille est actuellement entamée
+//   minStock = nb minimum souhaité (0 = pas de seuil)
+//   visible  = affiché aux invités ou non
+//   isCocktail + ingredients = recette cocktail
+const INITIAL_DRINKS = [
+  { id:1, name:"Veuve Clicquot",     category:"champagne",   emoji:"🥂", stock:3, open:false, minStock:2, visible:true,  isCocktail:false, ingredients:[] },
+  { id:2, name:"Rosé Provence",      category:"vin_blanc",   emoji:"🍾", stock:2, open:false, minStock:1, visible:true,  isCocktail:false, ingredients:[] },
+  { id:3, name:"Bordeaux 2019",      category:"vin_rouge",   emoji:"🍷", stock:4, open:true,  minStock:2, visible:true,  isCocktail:false, ingredients:[] },
+  { id:4, name:"IPA Craft",          category:"biere",       emoji:"🍺", stock:6, open:false, minStock:0, visible:true,  isCocktail:false, ingredients:[] },
+  { id:5, name:"Kombucha Gingembre", category:"sans_alcool", emoji:"✨", stock:5, open:false, minStock:0, visible:true,  isCocktail:false, ingredients:[] },
+  { id:6, name:"Jus d'Orange",      category:"jus",         emoji:"🍊", stock:4, open:true,  minStock:0, visible:true,  isCocktail:false, ingredients:[] },
+  { id:7, name:"San Pellegrino",     category:"eau",         emoji:"💧", stock:10,open:false, minStock:4, visible:true,  isCocktail:false, ingredients:[] },
+  { id:8, name:"Spritz Aperol",      category:"cocktail",    emoji:"🍹", stock:0, open:false, minStock:0, visible:false, isCocktail:true,
+    ingredients:[{ name:"Aperol", qty:"3 cl" },{ name:"Prosecco", qty:"6 cl" },{ name:"Eau gazeuse", qty:"1 trait" }] },
+  { id:9, name:"Mojito Maison",      category:"cocktail",    emoji:"🍹", stock:0, open:false, minStock:0, visible:true,  isCocktail:true,
+    ingredients:[{ name:"Rhum blanc", qty:"5 cl" },{ name:"Citron vert", qty:"½" },{ name:"Menthe fraîche", qty:"8 feuilles" },{ name:"Sucre de canne", qty:"2 cc" }] },
+];
+
+// ─────────────────────────────────────────────────────────────────────────────
+//  STYLES GLOBAUX
+// ─────────────────────────────────────────────────────────────────────────────
+const GCSS = `
+  @import url('https://fonts.googleapis.com/css2?family=Cormorant+Garamond:ital,wght@0,300;0,400;0,600;1,300&family=Playfair+Display:wght@400;700&family=DM+Sans:wght@300;400;500&display=swap');
+  *,*::before,*::after{box-sizing:border-box;margin:0;padding:0}
+  body{background:#0a0a0a;-webkit-font-smoothing:antialiased;overflow-x:hidden}
+  ::-webkit-scrollbar{height:4px;width:4px;background:#111}
+  ::-webkit-scrollbar-thumb{background:#d4af37;border-radius:2px}
+  input,select,button,textarea{font-family:'DM Sans',sans-serif}
+  input:focus,select:focus,textarea:focus{outline:none;border-color:#d4af37!important}
+
+  @keyframes float   {0%,100%{transform:translateY(0)}50%{transform:translateY(-12px)}}
+  @keyframes fadeUp  {from{opacity:0;transform:translateY(14px)}to{opacity:1;transform:translateY(0)}}
+  @keyframes slideUp {from{opacity:0;transform:translateY(20px)}to{opacity:1;transform:translateY(0)}}
+  @keyframes scanAnim{0%,100%{top:15%;opacity:0}50%{top:80%;opacity:1}}
+  @keyframes shake   {0%,100%{transform:translateX(-50%)}25%{transform:translateX(calc(-50% - 7px))}75%{transform:translateX(calc(-50% + 7px))}}
+  @keyframes pinShake{0%,100%{transform:translateX(0)}25%{transform:translateX(-6px)}75%{transform:translateX(6px)}}
+  @keyframes pop     {0%{transform:scale(0.8);opacity:0}60%{transform:scale(1.05)}100%{transform:scale(1);opacity:1}}
+  @keyframes pulse   {0%,100%{opacity:1}50%{opacity:0.55}}
+
+  .mode-card{width:260px;padding:40px 28px;text-align:center;cursor:pointer;background:linear-gradient(145deg,#161206,#0d0d0d);border:1px solid #2a2010;border-radius:24px;transition:all 0.3s ease;user-select:none}
+  .mode-card:hover{border-color:#d4af37;transform:translateY(-10px);box-shadow:0 28px 56px rgba(212,175,55,0.15)}
+  .drink-card{flex:0 0 175px;text-align:center;cursor:pointer;position:relative;background:linear-gradient(145deg,#1c1608,#111);border:1px solid #2a2010;border-radius:22px;padding:28px 18px 22px;user-select:none;transition:transform .25s,border-color .25s,box-shadow .25s;scroll-snap-align:start}
+  .drink-card:hover{transform:translateY(-6px);border-color:rgba(212,175,55,.5);box-shadow:0 16px 36px rgba(212,175,55,.12)}
+  .drink-card.sel{border-color:#d4af37;transform:translateY(-8px);box-shadow:0 20px 40px rgba(212,175,55,.25);background:linear-gradient(145deg,#251c08,#161206)}
+  .drink-card.sel::after{content:'✓';position:absolute;top:12px;right:12px;background:#d4af37;color:#000;width:24px;height:24px;border-radius:50%;display:flex;align-items:center;justify-content:center;font-size:13px;font-weight:800;line-height:24px}
+  .fbtn{padding:9px 20px;border-radius:30px;border:1px solid #2a2010;background:transparent;color:#666;font-size:14px;cursor:pointer;transition:all .2s;white-space:nowrap}
+  .fbtn.act{border-color:#d4af37;color:#d4af37;background:rgba(212,175,55,.1)}
+  .cpill{flex:0 0 auto;padding:7px 16px;border-radius:30px;border:1px solid #222;background:transparent;color:#666;font-size:13px;cursor:pointer;transition:all .2s;white-space:nowrap}
+  .cpill.act{border-color:#d4af37;color:#d4af37;background:rgba(212,175,55,.08)}
+  .tabbtn{flex:1;padding:11px;border:none;border-radius:12px;font-size:14px;cursor:pointer;transition:all .2s;font-weight:500}
+  .srow{display:flex;align-items:center;gap:10px;background:#131313;border:1px solid #1e1e1e;border-radius:16px;padding:12px 14px;margin-bottom:8px;transition:border-color .2s}
+  .srow:hover{border-color:#2a2010}
+  .qbtn{width:32px;height:32px;border-radius:8px;border:1px solid #252515;background:#1a1a0a;color:#d4af37;font-size:18px;cursor:pointer;display:flex;align-items:center;justify-content:center;line-height:1;transition:background .15s;flex-shrink:0}
+  .qbtn:hover:not(:disabled){background:#252510}
+  .qbtn:disabled{opacity:.3;cursor:default}
+  .tgsw{position:relative;width:40px;height:22px;flex-shrink:0}
+  .tgsw input{opacity:0;width:0;height:0;position:absolute}
+  .tgsl{position:absolute;inset:0;background:#252515;border-radius:22px;cursor:pointer;transition:.3s}
+  .tgsl::before{content:'';position:absolute;height:16px;width:16px;left:3px;bottom:3px;background:#555;border-radius:50%;transition:.3s}
+  .tgsw input:checked + .tgsl{background:rgba(212,175,55,.3)}
+  .tgsw input:checked + .tgsl::before{transform:translateX(18px);background:#d4af37}
+  .opbtn{font-size:11px;padding:4px 10px;border-radius:20px;border:1px solid;cursor:pointer;transition:all .2s;white-space:nowrap;flex-shrink:0}
+  .opbtn.cl{border-color:#333;background:transparent;color:#555}
+  .opbtn.op{border-color:#c4852a;background:rgba(196,133,42,.1);color:#c4852a}
+`;
+
+// ─────────────────────────────────────────────────────────────────────────────
+//  HELPERS
+// ─────────────────────────────────────────────────────────────────────────────
+const inp = {width:"100%",background:"#0d0d0d",border:"1px solid #252515",borderRadius:10,padding:"11px 13px",color:"#fff",fontSize:14,display:"block",transition:"border-color .2s"};
+const bgold = {background:"#d4af37",border:"none",borderRadius:12,padding:"12px",color:"#000",fontWeight:700,fontSize:14,cursor:"pointer"};
+const bdark = {background:"#1a1a1a",border:"1px solid #252515",borderRadius:12,padding:"12px",color:"#777",fontSize:14,cursor:"pointer"};
+
+// Bouteille va dans la liste courses si :
+//   - open:true ET stock === 0 (entamée et vide → terminée, à racheter)
+//   - stock < minStock avec minStock > 0
+function shoppingList(drinks) {
+  return drinks.filter(d=>!d.isCocktail).reduce((acc,d)=>{
+    const reasons = [];
+    if (d.open && d.stock===0) reasons.push("Bouteille terminée");
+    if (d.minStock>0 && d.stock<d.minStock) reasons.push(`Sous le minimum (${d.minStock} requis)`);
+    if (reasons.length) acc.push({...d,reasons});
+    return acc;
+  },[]);
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+//  SCANNER
+// ─────────────────────────────────────────────────────────────────────────────
+function Scanner({onScan,onClose}) {
+  const vref=useRef(null), sref=useRef(null);
+  const [ok,setOk]=useState(false), [name,setName]=useState(""), [err,setErr]=useState("");
+  useEffect(()=>{
+    (async()=>{
+      try{const s=await navigator.mediaDevices.getUserMedia({video:{facingMode:"environment"}});sref.current=s;if(vref.current)vref.current.srcObject=s;setOk(true);}catch{setOk(false);}
+    })();
+    return()=>sref.current?.getTracks().forEach(t=>t.stop());
+  },[]);
+  function submit(){const n=name.trim();if(!n){setErr("Saisissez un nom.");return;}sref.current?.getTracks().forEach(t=>t.stop());onScan({name:n});}
+  const cpos=[{top:10,left:10},{top:10,right:10},{bottom:10,left:10},{bottom:10,right:10}];
+  const cbrd=["2px 0 0 2px","2px 2px 0 0","0 0 2px 2px","0 2px 2px 0"];
+  return(
+    <div style={{position:"fixed",inset:0,background:"rgba(0,0,0,.97)",zIndex:2000,display:"flex",alignItems:"center",justifyContent:"center",padding:24}}>
+      <div style={{width:"100%",maxWidth:340,background:"#111",border:"1px solid #2a2010",borderRadius:24,padding:26}}>
+        <h2 style={{color:"#d4af37",fontFamily:"'Playfair Display',serif",fontSize:18,marginBottom:18,textAlign:"center"}}>Scanner une bouteille</h2>
+        <div style={{width:"100%",aspectRatio:"1/1",borderRadius:14,overflow:"hidden",background:"#0a0a0a",position:"relative"}}>
+          <video ref={vref} autoPlay playsInline muted style={{width:"100%",height:"100%",objectFit:"cover"}}/>
+          {!ok&&<div style={{position:"absolute",inset:0,display:"flex",flexDirection:"column",alignItems:"center",justifyContent:"center",color:"#555",fontSize:15,textAlign:"center",gap:8}}>📷 Caméra non disponible<br/><span style={{fontSize:12,color:"#444"}}>Saisie ci-dessous</span></div>}
+          {ok&&<div style={{position:"absolute",left:16,right:16,height:2,background:"linear-gradient(90deg,transparent,#d4af37,transparent)",animation:"scanAnim 2.4s ease-in-out infinite"}}/>}
+          {cpos.map((p,i)=><div key={i} style={{position:"absolute",width:20,height:20,borderColor:"#d4af37",borderStyle:"solid",borderRadius:4,borderWidth:cbrd[i],...p}}/>)}
+        </div>
+        <div style={{marginTop:16}}>
+          <label style={{fontSize:13,color:"#888",display:"block",marginBottom:7}}>Nom du produit :</label>
+          <input value={name} onChange={e=>{setName(e.target.value);setErr("");}} onKeyDown={e=>e.key==="Enter"&&submit()} placeholder="ex: Sancerre 2022…" style={inp}/>
+          {err&&<div style={{color:"#c45",fontSize:12,marginTop:5}}>{err}</div>}
+        </div>
+        <div style={{display:"flex",gap:10,marginTop:14}}>
+          <button onClick={()=>{sref.current?.getTracks().forEach(t=>t.stop());onClose();}} style={{...bdark,flex:1}}>Annuler</button>
+          <button onClick={submit} style={{...bgold,flex:2}}>✓ Ajouter</button>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+//  COCKTAIL FORM
+// ─────────────────────────────────────────────────────────────────────────────
+function CocktailForm({initial,onSave,onClose}) {
+  const [name,setName]=useState(initial?.name||"");
+  const [emoji,setEmoji]=useState(initial?.emoji||"🍹");
+  const [visible,setVisible]=useState(initial?.visible??true);
+  const [ingrs,setIngrs]=useState(initial?.ingredients?.length ? initial.ingredients.map((i,k)=>({...i,key:k})) : [{key:0,name:"",qty:""}]);
+  const [err,setErr]=useState("");
+  const nk=useRef(ingrs.length);
+
+  function addI(){setIngrs(p=>[...p,{key:nk.current++,name:"",qty:""}]);}
+  function delI(k){setIngrs(p=>p.filter(i=>i.key!==k));}
+  function upI(k,f,v){setIngrs(p=>p.map(i=>i.key===k?{...i,[f]:v}:i));}
+
+  function save(){
+    if(!name.trim()){setErr("Nom obligatoire.");return;}
+    if(ingrs.some(i=>!i.name.trim())){setErr("Chaque ingrédient doit avoir un nom.");return;}
+    onSave({name:name.trim(),emoji,visible,isCocktail:true,category:"cocktail",stock:0,open:false,minStock:0,ingredients:ingrs.map(({name,qty})=>({name:name.trim(),qty:qty.trim()}))});
+  }
+
+  return(
+    <div style={{position:"fixed",inset:0,background:"rgba(0,0,0,.95)",zIndex:2000,display:"flex",alignItems:"center",justifyContent:"center",padding:16,overflowY:"auto"}}>
+      <div style={{width:"100%",maxWidth:400,background:"#111",border:"1px solid #d4af37",borderRadius:24,padding:26,margin:"auto",animation:"slideUp .3s ease"}}>
+        <h2 style={{color:"#d4af37",fontFamily:"'Playfair Display',serif",fontSize:18,marginBottom:18,textAlign:"center"}}>{initial?"Modifier":"Nouveau cocktail"}</h2>
+        <div style={{display:"flex",flexWrap:"wrap",gap:7,marginBottom:12}}>
+          {BOTTLE_EMOJIS.map(e=><button key={e} onClick={()=>setEmoji(e)} style={{width:38,height:38,fontSize:20,borderRadius:9,border:emoji===e?"2px solid #d4af37":"1px solid #222",background:emoji===e?"rgba(212,175,55,.15)":"#1a1a1a",cursor:"pointer"}}>{e}</button>)}
+        </div>
+        <input value={name} onChange={e=>{setName(e.target.value);setErr("");}} placeholder="Nom du cocktail" style={{...inp,marginBottom:10}}/>
+        <div style={{display:"flex",alignItems:"center",justifyContent:"space-between",background:"#0d0d0d",border:"1px solid #1e1e1e",borderRadius:10,padding:"10px 14px",marginBottom:14}}>
+          <span style={{fontSize:13,color:"#888"}}>Proposer aux invités</span>
+          <label className="tgsw"><input type="checkbox" checked={visible} onChange={e=>setVisible(e.target.checked)}/><span className="tgsl"/></label>
+        </div>
+        <div style={{fontSize:11,color:"#d4af37",letterSpacing:"0.12em",textTransform:"uppercase",marginBottom:10}}>Ingrédients</div>
+        {ingrs.map(ig=>(
+          <div key={ig.key} style={{display:"flex",gap:7,marginBottom:8,alignItems:"center"}}>
+            <input value={ig.name} onChange={e=>upI(ig.key,"name",e.target.value)} placeholder="Ingrédient" style={{...inp,flex:2}}/>
+            <input value={ig.qty}  onChange={e=>upI(ig.key,"qty", e.target.value)} placeholder="Qté"        style={{...inp,flex:1}}/>
+            <button onClick={()=>delI(ig.key)} disabled={ingrs.length===1} style={{width:32,height:32,borderRadius:8,border:"1px solid #2a1010",background:"#1a0808",color:"#8a4a4a",fontSize:17,cursor:"pointer",flexShrink:0,display:"flex",alignItems:"center",justifyContent:"center"}}>×</button>
+          </div>
+        ))}
+        <button onClick={addI} style={{width:"100%",background:"transparent",border:"1px dashed #333",borderRadius:10,padding:"9px",color:"#555",fontSize:13,cursor:"pointer",marginBottom:14}}>+ Ajouter un ingrédient</button>
+        {err&&<div style={{color:"#c45",fontSize:12,marginBottom:10}}>{err}</div>}
+        <div style={{display:"flex",gap:10}}>
+          <button onClick={onClose} style={{...bdark,flex:1}}>Annuler</button>
+          <button onClick={save}    style={{...bgold,flex:2}}>Enregistrer</button>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+//  GUEST VIEW
+// ─────────────────────────────────────────────────────────────────────────────
+function DrinkCard({d, selected, onClick}) {
+  return (
+    <div className={`drink-card ${selected?"sel":""}`} onClick={onClick}>
+      <div style={{fontSize:54,marginBottom:12,filter:"drop-shadow(0 4px 12px rgba(0,0,0,.4))"}}>{d.emoji}</div>
+      <div style={{fontFamily:"'Playfair Display',serif",fontSize:16,fontWeight:600,color:"#f5f0e8",marginBottom:8,lineHeight:1.3}}>{d.name}</div>
+      <div style={{fontSize:11,color:"#d4af37",textTransform:"uppercase",letterSpacing:"0.12em",fontFamily:"'DM Sans',sans-serif"}}>
+        {CATEGORIES.find(c=>c.id===d.category)?.label.split(" ").slice(1).join(" ")}
+      </div>
+    </div>
+  );
+}
+
+function RecipeModal({recipe, onClose}) {
+  return (
+    <div style={{position:"fixed",inset:0,background:"rgba(0,0,0,.92)",zIndex:500,display:"flex",alignItems:"center",justifyContent:"center",padding:24}} onClick={onClose}>
+      <div style={{background:"#111",border:"1px solid #d4af37",borderRadius:24,padding:32,maxWidth:340,width:"100%",animation:"pop .3s ease"}} onClick={e=>e.stopPropagation()}>
+        <div style={{fontSize:52,textAlign:"center",marginBottom:12}}>{recipe.emoji}</div>
+        <h2 style={{fontFamily:"'Playfair Display',serif",color:"#d4af37",fontSize:22,textAlign:"center",marginBottom:20}}>{recipe.name}</h2>
+        <div style={{fontSize:11,color:"#d4af37",letterSpacing:"0.12em",textTransform:"uppercase",marginBottom:12}}>Composition</div>
+        {recipe.ingredients.map((ig,i)=>(
+          <div key={i} style={{display:"flex",justifyContent:"space-between",padding:"9px 0",borderBottom:"1px solid #1a1a0a"}}>
+            <span style={{fontSize:15}}>{ig.name}</span>
+            <span style={{fontSize:14,color:"#d4af37",fontFamily:"'DM Sans',sans-serif"}}>{ig.qty}</span>
+          </div>
+        ))}
+        <button onClick={onClose} style={{...bgold,width:"100%",marginTop:22,padding:"13px"}}>Fermer</button>
+      </div>
+    </div>
+  );
+}
+
+function GuestView({drinks}) {
+  const [filter,setFilter]=useState("all");
+  const [activeCat,setActiveCat]=useState(null);
+  const [sel,setSel]=useState(null);
+  const [ordered,setOrdered]=useState(false);
+  const [shaking,setShaking]=useState(false);
+  const [recipe,setRecipe]=useState(null);
+
+  const avail     = drinks.filter(d=>d.visible && !d.isCocktail);
+  const cocktails = drinks.filter(d=>d.visible &&  d.isCocktail);
+
+  // Filtre uniquement sur les boissons non-cocktail
+  const filtered = avail.filter(d=>{
+    const cat=CATEGORIES.find(c=>c.id===d.category);
+    if(activeCat) return d.category===activeCat;
+    if(filter==="alcohol") return cat?.alcohol;
+    if(filter==="sans")    return !cat?.alcohol;
+    return true;
+  });
+
+  // Catégories présentes parmi les boissons non-cocktail uniquement
+  const presentCats = CATEGORIES.filter(c=>c.id!=="cocktail" && avail.some(d=>d.category===c.id));
+
+  function order(){
+    if(!sel){setShaking(true);setTimeout(()=>setShaking(false),500);return;}
+    setOrdered(true);setSel(null);setTimeout(()=>setOrdered(false),2800);
+  }
+
+  return(
+    <div style={{minHeight:"100vh",background:"linear-gradient(160deg,#0a0a0a 0%,#140e02 50%,#0a0a0a 100%)",fontFamily:"'Cormorant Garamond',serif",color:"#f5f0e8",paddingBottom:120}}>
+
+      {recipe && <RecipeModal recipe={recipe} onClose={()=>setRecipe(null)}/>}
+
+      {/* Header */}
+      <div style={{padding:"44px 24px 24px",textAlign:"center"}}>
+        <div style={{fontSize:52,animation:"float 3.5s ease-in-out infinite"}}>🥂</div>
+        <h1 style={{fontFamily:"'Playfair Display',serif",fontSize:34,color:"#d4af37",margin:"12px 0 6px",letterSpacing:"0.02em"}}>L'Apéritif</h1>
+        <p style={{color:"#666",fontSize:16,fontStyle:"italic"}}>Quelle boisson vous ferait plaisir ?</p>
+      </div>
+
+      {/* Filtres alcool — n'affectent que les boissons, pas les cocktails */}
+      <div style={{display:"flex",gap:10,padding:"0 24px 14px",justifyContent:"center",flexWrap:"wrap"}}>
+        {[{k:"all",l:"Tout voir"},{k:"alcohol",l:"🍷 Avec alcool"},{k:"sans",l:"✨ Sans alcool"}].map(f=>(
+          <button key={f.k} className={`fbtn ${filter===f.k&&!activeCat?"act":""}`} onClick={()=>{setFilter(f.k);setActiveCat(null);}}>{f.l}</button>
+        ))}
+      </div>
+
+      {/* Catégories (hors cocktails) */}
+      {presentCats.length>0&&(
+        <div style={{display:"flex",gap:8,padding:"0 24px 18px",overflowX:"auto",scrollbarWidth:"none"}}>
+          {presentCats.map(cat=>(
+            <button key={cat.id} className={`cpill ${activeCat===cat.id?"act":""}`}
+              onClick={()=>{setActiveCat(p=>p===cat.id?null:cat.id);setFilter("all");}}>
+              {cat.label}
+            </button>
+          ))}
+        </div>
+      )}
+
+      {/* ── Boissons — défilement horizontal ── */}
+      {filtered.length>0
+        ? <div style={{display:"flex",gap:14,padding:"4px 24px 8px",overflowX:"auto",scrollSnapType:"x mandatory",WebkitOverflowScrolling:"touch"}}>
+            {filtered.map(d=>(
+              <DrinkCard key={d.id} d={d} selected={sel?.id===d.id}
+                onClick={()=>setSel(p=>p?.id===d.id?null:d)}/>
+            ))}
+          </div>
+        : !activeCat && filter==="all" ? null
+        : <div style={{padding:"20px 40px",color:"#444",fontSize:15,fontStyle:"italic",textAlign:"center"}}>Aucune boisson dans cette sélection</div>
+      }
+
+      {/* ── Séparateur + Section Cocktails maison ── */}
+      {cocktails.length>0&&(
+        <div style={{marginTop:32}}>
+          {/* Titre section */}
+          <div style={{padding:"0 24px 16px",display:"flex",alignItems:"center",gap:16}}>
+            <div style={{flex:1,height:1,background:"linear-gradient(90deg,transparent,#2a2010)"}}/>
+            <div style={{display:"flex",alignItems:"center",gap:10,flexShrink:0}}>
+              <span style={{fontSize:20}}>🍹</span>
+              <span style={{fontFamily:"'Playfair Display',serif",fontSize:18,color:"#d4af37",letterSpacing:"0.04em"}}>Cocktails maison</span>
+              <span style={{fontSize:20}}>🍹</span>
+            </div>
+            <div style={{flex:1,height:1,background:"linear-gradient(90deg,#2a2010,transparent)"}}/>
+          </div>
+          <p style={{textAlign:"center",color:"#555",fontSize:14,fontStyle:"italic",padding:"0 24px 18px",fontFamily:"'Cormorant Garamond',serif"}}>
+            Tapez sur un cocktail pour voir la recette
+          </p>
+          {/* Grille 2 colonnes pour les cocktails */}
+          <div style={{display:"grid",gridTemplateColumns:"repeat(2,1fr)",gap:14,padding:"0 24px"}}>
+            {cocktails.map(d=>(
+              <div key={d.id}
+                style={{background:"linear-gradient(145deg,#1c1008,#0f0a02)",border:"1px solid #2a1808",borderRadius:20,padding:"24px 16px",textAlign:"center",cursor:"pointer",transition:"all .25s",position:"relative"}}
+                onClick={()=>setRecipe(d)}
+                onMouseEnter={e=>{e.currentTarget.style.borderColor="#d4af37";e.currentTarget.style.transform="translateY(-4px)";e.currentTarget.style.boxShadow="0 12px 28px rgba(212,175,55,.15)";}}
+                onMouseLeave={e=>{e.currentTarget.style.borderColor="#2a1808";e.currentTarget.style.transform="";e.currentTarget.style.boxShadow="";}}>
+                <div style={{fontSize:46,marginBottom:10,filter:"drop-shadow(0 4px 10px rgba(0,0,0,.5))"}}>{d.emoji}</div>
+                <div style={{fontFamily:"'Playfair Display',serif",fontSize:16,fontWeight:600,color:"#f5f0e8",marginBottom:6,lineHeight:1.3}}>{d.name}</div>
+                <div style={{fontSize:11,color:"#7a6020",fontFamily:"'DM Sans',sans-serif"}}>
+                  {d.ingredients.length} ingrédients
+                </div>
+                {/* Badge "recette" */}
+                <div style={{position:"absolute",bottom:12,right:12,fontSize:10,color:"#d4af37",opacity:.6}}>recette →</div>
+              </div>
+            ))}
+          </div>
+        </div>
+      )}
+
+      {/* Commander */}
+      {sel&&!ordered&&(
+        <div style={{position:"fixed",bottom:28,left:"50%",transform:"translateX(-50%)",animation:shaking?"shake .5s ease":"fadeUp .3s ease",zIndex:50,whiteSpace:"nowrap"}}>
+          <button onClick={order} style={{background:"linear-gradient(135deg,#d4af37,#b8942a)",color:"#000",border:"none",borderRadius:50,padding:"17px 36px",fontSize:17,fontWeight:700,fontFamily:"'Playfair Display',serif",cursor:"pointer",boxShadow:"0 8px 28px rgba(212,175,55,.45)",display:"flex",alignItems:"center",gap:12}}>
+            <span style={{fontSize:22}}>{sel.emoji}</span><span>Je prends le {sel.name}</span>
+          </button>
+        </div>
+      )}
+      {ordered&&(
+        <div style={{position:"fixed",bottom:28,left:"50%",transform:"translateX(-50%)",background:"#0d1f0d",border:"1px solid #3a6a3a",color:"#7dc87d",borderRadius:50,padding:"17px 36px",fontSize:17,fontFamily:"'Playfair Display',serif",animation:"pop .3s ease",zIndex:50,whiteSpace:"nowrap"}}>
+          🎉 Bonne dégustation !
+        </div>
+      )}
+    </div>
+  );
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+//  HOST VIEW
+// ─────────────────────────────────────────────────────────────────────────────
+function HostView({drinks,setDrinks}) {
+  const [tab,setTab]=useState("stock");
+  const [scanner,setScanner]=useState(false);
+  const [addDrink,setAddDrink]=useState(false);
+  const [addCocktail,setAddCocktail]=useState(false);
+  const [editCtail,setEditCtail]=useState(null);
+  const [ni,setNi]=useState(defItem());
+  const [fErr,setFErr]=useState("");
+  const [minEd,setMinEd]=useState(null); // {id, val}
+
+  function defItem(){return{name:"",category:"champagne",emoji:"🥂",stock:1,minStock:0,visible:true};}
+
+  // Mutations
+  function adj(id,d){setDrinks(p=>p.map(x=>x.id===id?{...x,stock:Math.max(0,x.stock+d)}:x));}
+  function togOpen(id){setDrinks(p=>p.map(x=>x.id===id?{...x,open:!x.open}:x));}
+  function togVis(id){setDrinks(p=>p.map(x=>x.id===id?{...x,visible:!x.visible}:x));}
+  function applyMin(id,v){setDrinks(p=>p.map(x=>x.id===id?{...x,minStock:Math.max(0,v)}:x));setMinEd(null);}
+  function del(id){if(!window.confirm("Supprimer ce produit ?"))return;setDrinks(p=>p.filter(x=>x.id!==id));}
+
+  function handleScan({name}){setScanner(false);setNi(p=>({...p,name}));setAddDrink(true);}
+  function saveDrink(){
+    if(!ni.name.trim()){setFErr("Nom obligatoire.");return;}
+    setDrinks(p=>[...p,{...ni,name:ni.name.trim(),id:Date.now(),open:false,isCocktail:false,ingredients:[]}]);
+    setNi(defItem());setAddDrink(false);setFErr("");
+  }
+  function saveCocktail(data){
+    if(editCtail) setDrinks(p=>p.map(x=>x.id===editCtail.id?{...x,...data}:x));
+    else setDrinks(p=>[...p,{...data,id:Date.now()}]);
+    setEditCtail(null);setAddCocktail(false);
+  }
+
+  const byCat = CATEGORIES.map(cat=>({cat,items:drinks.filter(d=>d.category===cat.id)})).filter(g=>g.items.length>0);
+  const shop   = shoppingList(drinks);
+
+  return(
+    <div style={{minHeight:"100vh",background:"#0d0d0d",color:"#f0f0f0",paddingBottom:80}}>
+      {scanner&&<Scanner onScan={handleScan} onClose={()=>setScanner(false)}/>}
+      {(addCocktail||editCtail)&&<CocktailForm initial={editCtail} onSave={saveCocktail} onClose={()=>{setAddCocktail(false);setEditCtail(null);}}/>}
+
+      {/* Header */}
+      <div style={{padding:"38px 20px 16px",borderBottom:"1px solid #181808",display:"flex",justifyContent:"space-between",alignItems:"flex-end"}}>
+        <div>
+          <div style={{fontSize:10,color:"#d4af37",letterSpacing:"0.2em",marginBottom:5}}>MODE HÔTE</div>
+          <h1 style={{margin:0,fontSize:24,fontFamily:"'Playfair Display',serif"}}>Mon Bar 🍶</h1>
+        </div>
+        {shop.length>0&&(
+          <div style={{background:"rgba(196,80,60,.15)",border:"1px solid rgba(196,80,60,.3)",borderRadius:30,padding:"7px 14px",fontSize:12,color:"#c4503c",animation:"pulse 2s ease-in-out infinite"}}>
+            🛒 {shop.length} à racheter
+          </div>
+        )}
+      </div>
+
+      {/* Tabs */}
+      <div style={{display:"flex",gap:8,padding:"12px 20px"}}>
+        {[{k:"stock",l:"🍾 Stock"},{k:"shop",l:`🛒 Courses${shop.length>0?` (${shop.length})`:""}`}].map(t=>(
+          <button key={t.k} className="tabbtn" onClick={()=>setTab(t.k)}
+            style={{background:t.k===tab?"#d4af37":"#181818",color:t.k===tab?"#000":"#666",fontWeight:t.k===tab?700:400,
+              border:t.k==="shop"&&shop.length>0&&tab!=="shop"?"1px solid rgba(196,80,60,.4)":"none"}}>
+            {t.l}
+          </button>
+        ))}
+      </div>
+
+      {/* ══ STOCK ══ */}
+      {tab==="stock"&&(
+        <div style={{padding:"0 20px"}}>
+          {/* Actions */}
+          <div style={{display:"flex",gap:8,marginBottom:14,flexWrap:"wrap"}}>
+            <button onClick={()=>setScanner(true)} style={{flex:1,minWidth:100,background:"transparent",border:"1px dashed #d4af37",borderRadius:12,padding:"11px",color:"#d4af37",fontSize:14,cursor:"pointer"}}>📷 Scanner</button>
+            <button onClick={()=>{setAddDrink(true);setFErr("");}} style={{...bgold,flex:1,minWidth:90}}>+ Boisson</button>
+            <button onClick={()=>setAddCocktail(true)} style={{flex:1,minWidth:100,background:"rgba(212,175,55,.1)",border:"1px solid rgba(212,175,55,.3)",borderRadius:12,padding:"11px",color:"#d4af37",fontSize:14,cursor:"pointer"}}>🍹 Cocktail</button>
+          </div>
+
+          {/* Légende rapide */}
+          <div style={{display:"flex",gap:12,marginBottom:12,flexWrap:"wrap"}}>
+            {[["👁","Visible/masqué"],["⚠️","Entamée"],["🔴","Sous le min"],["mini:N","Seuil mini"]].map(([ic,lb])=>(
+              <span key={lb} style={{fontSize:11,color:"#555",display:"flex",alignItems:"center",gap:4}}><span>{ic}</span><span>{lb}</span></span>
+            ))}
+          </div>
+
+          {/* Form boisson */}
+          {addDrink&&(
+            <div style={{background:"#131313",border:"1px solid #d4af37",borderRadius:18,padding:20,marginBottom:16,animation:"slideUp .3s ease"}}>
+              <div style={{color:"#d4af37",fontFamily:"'Playfair Display',serif",fontSize:16,marginBottom:14}}>Nouvelle boisson</div>
+              <div style={{display:"flex",flexWrap:"wrap",gap:6,marginBottom:11}}>
+                {BOTTLE_EMOJIS.map(e=><button key={e} onClick={()=>setNi(p=>({...p,emoji:e}))} style={{width:36,height:36,fontSize:19,borderRadius:8,border:ni.emoji===e?"2px solid #d4af37":"1px solid #222",background:ni.emoji===e?"rgba(212,175,55,.15)":"#1a1a1a",cursor:"pointer"}}>{e}</button>)}
+              </div>
+              <input value={ni.name} onChange={e=>{setNi(p=>({...p,name:e.target.value}));setFErr("");}} placeholder="Nom" style={{...inp,marginBottom:8}}/>
+              <select value={ni.category} onChange={e=>setNi(p=>({...p,category:e.target.value}))} style={{...inp,marginBottom:10}}>
+                {CATEGORIES.filter(c=>c.id!=="cocktail").map(c=><option key={c.id} value={c.id}>{c.label}</option>)}
+              </select>
+              <div style={{display:"flex",gap:20,marginBottom:10,flexWrap:"wrap",alignItems:"center"}}>
+                <div style={{display:"flex",alignItems:"center",gap:8}}>
+                  <span style={{fontSize:13,color:"#888"}}>Bouteilles :</span>
+                  <button className="qbtn" disabled={ni.stock<=0} onClick={()=>setNi(p=>({...p,stock:p.stock-1}))}>−</button>
+                  <span style={{fontSize:18,fontWeight:700,minWidth:26,textAlign:"center"}}>{ni.stock}</span>
+                  <button className="qbtn" onClick={()=>setNi(p=>({...p,stock:p.stock+1}))}>+</button>
+                </div>
+                <div style={{display:"flex",alignItems:"center",gap:8}}>
+                  <span style={{fontSize:13,color:"#888"}}>Minimum :</span>
+                  <button className="qbtn" disabled={ni.minStock<=0} onClick={()=>setNi(p=>({...p,minStock:p.minStock-1}))}>−</button>
+                  <span style={{fontSize:18,fontWeight:700,minWidth:26,textAlign:"center",color:"#d4af37"}}>{ni.minStock}</span>
+                  <button className="qbtn" onClick={()=>setNi(p=>({...p,minStock:p.minStock+1}))}>+</button>
+                </div>
+              </div>
+              <div style={{display:"flex",alignItems:"center",justifyContent:"space-between",marginBottom:12}}>
+                <span style={{fontSize:13,color:"#888"}}>Visible pour les invités</span>
+                <label className="tgsw"><input type="checkbox" checked={ni.visible} onChange={e=>setNi(p=>({...p,visible:e.target.checked}))}/><span className="tgsl"/></label>
+              </div>
+              {fErr&&<div style={{color:"#c45",fontSize:12,marginBottom:9}}>{fErr}</div>}
+              <div style={{display:"flex",gap:8}}>
+                <button onClick={()=>{setAddDrink(false);setNi(defItem());}} style={{...bdark,flex:1}}>Annuler</button>
+                <button onClick={saveDrink} style={{...bgold,flex:2}}>Ajouter</button>
+              </div>
+            </div>
+          )}
+
+          {/* Liste par catégorie */}
+          {byCat.map(({cat,items})=>(
+            <div key={cat.id} style={{marginBottom:22}}>
+              <div style={{fontSize:11,color:"#d4af37",letterSpacing:"0.15em",textTransform:"uppercase",marginBottom:8}}>{cat.label}</div>
+              {items.map(d=>{
+                const low=d.minStock>0&&d.stock<d.minStock;
+                return(
+                  <div key={d.id} className="srow" style={{borderColor:low?"rgba(196,80,60,.35)":"#1e1e1e",opacity:d.visible?1:.55}}>
+                    <span style={{fontSize:24,flexShrink:0}}>{d.emoji}</span>
+                    <div style={{flex:1,minWidth:0}}>
+                      <div style={{fontFamily:"'Playfair Display',serif",fontSize:14,fontWeight:600,overflow:"hidden",textOverflow:"ellipsis",whiteSpace:"nowrap"}}>{d.name}</div>
+                      <div style={{display:"flex",gap:6,marginTop:3,flexWrap:"wrap",alignItems:"center"}}>
+                        {!d.isCocktail&&<span style={{fontSize:11,color:"#555"}}>{d.stock} btl · min {d.minStock||"—"}</span>}
+                        {d.isCocktail&&<span style={{fontSize:11,color:"#888"}}>{d.ingredients.length} ingrédients</span>}
+                        {low&&<span style={{fontSize:10,padding:"2px 7px",borderRadius:20,background:"rgba(196,80,60,.12)",border:"1px solid rgba(196,80,60,.25)",color:"#c4503c"}}>⬇ sous le min</span>}
+                        {d.open&&!d.isCocktail&&<span style={{fontSize:10,color:"#c4852a"}}>🍾 entamée</span>}
+                      </div>
+                    </div>
+                    {/* Contrôles */}
+                    <div style={{display:"flex",alignItems:"center",gap:5,flexShrink:0,flexWrap:"wrap",justifyContent:"flex-end"}}>
+                      {d.isCocktail&&(
+                        <button onClick={()=>setEditCtail(d)} style={{...bdark,padding:"5px 10px",fontSize:12,borderRadius:8}}>✏️</button>
+                      )}
+                      {!d.isCocktail&&(
+                        <>
+                          <button className="qbtn" disabled={d.stock===0} onClick={()=>adj(d.id,-1)}>−</button>
+                          <span style={{minWidth:24,textAlign:"center",fontSize:16,fontWeight:700,color:low?"#c4503c":d.stock===0?"#555":"#f5f0e8"}}>{d.stock}</span>
+                          <button className="qbtn" onClick={()=>adj(d.id,+1)}>+</button>
+                          {/* Entamée */}
+                          <button className={`opbtn ${d.open?"op":"cl"}`} onClick={()=>togOpen(d.id)}>{d.open?"Entamée":"Entière"}</button>
+                          {/* Stock minimum inline edit */}
+                          {minEd?.id===d.id
+                            ? <input type="number" min="0" value={minEd.val}
+                                onChange={e=>setMinEd(p=>({...p,val:parseInt(e.target.value)||0}))}
+                                onBlur={()=>applyMin(d.id,minEd.val)}
+                                onKeyDown={e=>e.key==="Enter"&&applyMin(d.id,minEd.val)}
+                                style={{width:46,background:"#0d0d0d",border:"1px solid #d4af37",borderRadius:7,padding:"4px 6px",color:"#d4af37",fontSize:13,textAlign:"center"}}/>
+                            : <button onClick={()=>setMinEd({id:d.id,val:d.minStock})}
+                                style={{...bdark,padding:"4px 8px",fontSize:11,borderRadius:7,color:"#666"}}>
+                                min:{d.minStock}
+                              </button>
+                          }
+                        </>
+                      )}
+                      {/* Visible */}
+                      <label className="tgsw" title={d.visible?"Masquer":"Rendre visible"}>
+                        <input type="checkbox" checked={d.visible} onChange={()=>togVis(d.id)}/>
+                        <span className="tgsl"/>
+                      </label>
+                      {/* Supprimer */}
+                      <button onClick={()=>del(d.id)} style={{width:30,height:30,borderRadius:8,border:"1px solid #2a1010",background:"#1a0808",color:"#8a4a4a",fontSize:14,cursor:"pointer",display:"flex",alignItems:"center",justifyContent:"center"}}>🗑</button>
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          ))}
+        </div>
+      )}
+
+      {/* ══ COURSES ══ */}
+      {tab==="shop"&&(
+        <div style={{padding:"0 20px"}}>
+          {shop.length===0
+            ? <div style={{textAlign:"center",color:"#444",padding:"80px 24px",fontStyle:"italic",fontFamily:"'Playfair Display',serif",fontSize:16}}>✅ Rien à racheter pour l'instant</div>
+            : <>
+                <div style={{fontSize:13,color:"#888",marginBottom:14}}>{shop.length} produit{shop.length>1?"s":""} à racheter</div>
+                {shop.map(item=>(
+                  <div key={item.id} style={{background:"#131313",border:"1px solid rgba(196,80,60,.25)",borderRadius:16,padding:"14px 16px",marginBottom:10,display:"flex",alignItems:"center",gap:14}}>
+                    <span style={{fontSize:28}}>{item.emoji}</span>
+                    <div style={{flex:1}}>
+                      <div style={{fontFamily:"'Playfair Display',serif",fontSize:16,fontWeight:600}}>{item.name}</div>
+                      <div style={{display:"flex",gap:7,marginTop:5,flexWrap:"wrap"}}>
+                        {item.reasons.map(r=>(
+                          <span key={r} style={{fontSize:11,padding:"3px 9px",borderRadius:20,background:"rgba(196,80,60,.12)",border:"1px solid rgba(196,80,60,.25)",color:"#c4503c"}}>{r}</span>
+                        ))}
+                      </div>
+                    </div>
+                    <div style={{textAlign:"right",flexShrink:0}}>
+                      <div style={{fontSize:11,color:"#555"}}>En stock</div>
+                      <div style={{fontSize:22,fontWeight:700,color:item.stock===0?"#c4503c":"#c4852a"}}>{item.stock}</div>
+                      {item.minStock>0&&<div style={{fontSize:10,color:"#555"}}>min. {item.minStock}</div>}
+                    </div>
+                  </div>
+                ))}
+              </>
+          }
+        </div>
+      )}
+    </div>
+  );
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+//  APP ROOT
+// ─────────────────────────────────────────────────────────────────────────────
+export default function App() {
+  const [mode,setMode]=useState(null);
+  const [drinks,setDrinks]=useState(INITIAL_DRINKS);
+  const [showPin,setShowPin]=useState(false);
+  const [pin,setPin]=useState("");
+  const [pinErr,setPinErr]=useState(false);
+
+  const alertCount=shoppingList(drinks).length;
+
+  function tryPin(){
+    if(pin===HOST_PIN){setMode("host");setShowPin(false);setPin("");setPinErr(false);}
+    else{setPinErr(true);setPin("");}
+  }
+  function home(){setMode(null);setShowPin(false);setPin("");setPinErr(false);}
+
+  if(mode==="guest") return <><style>{GCSS}</style><GuestView drinks={drinks}/><BackBtn onClick={home}/></>;
+  if(mode==="host")  return <><style>{GCSS}</style><HostView  drinks={drinks} setDrinks={setDrinks}/><BackBtn onClick={home}/></>;
+
+  return(
+    <div style={{minHeight:"100vh",background:"radial-gradient(ellipse at 50% 0%,#1a1204 0%,#080808 65%)",display:"flex",flexDirection:"column",alignItems:"center",justifyContent:"center",textAlign:"center",fontFamily:"'DM Sans',sans-serif",color:"#f5f0e8"}}>
+      <style>{GCSS}</style>
+      <div style={{fontSize:70,animation:"float 3.5s ease-in-out infinite",marginBottom:28}}>🥂</div>
+      <h1 style={{fontFamily:"'Playfair Display',serif",fontSize:44,color:"#d4af37",margin:"0 0 8px",letterSpacing:"0.02em"}}>L'Apéritif</h1>
+      <p style={{color:"#555",fontSize:18,fontStyle:"italic",fontFamily:"'Playfair Display',serif",margin:"0 0 50px"}}>Bienvenue</p>
+      <div style={{display:"flex",gap:20,flexWrap:"wrap",justifyContent:"center",padding:"0 24px"}}>
+        <div className="mode-card" onClick={()=>setMode("guest")}>
+          <div style={{fontSize:50,marginBottom:16}}>🍹</div>
+          <div style={{fontFamily:"'Playfair Display',serif",fontSize:22,fontWeight:700,marginBottom:10,color:"#f5f0e8"}}>Je suis invité</div>
+          <div style={{fontSize:14,color:"#666",lineHeight:1.6}}>Choisir ma boisson pour l'apéritif</div>
+        </div>
+        <div className="mode-card" onClick={()=>setShowPin(true)} style={{position:"relative"}}>
+          {alertCount>0&&(
+            <div style={{position:"absolute",top:14,right:14,background:"#c4503c",color:"#fff",width:22,height:22,borderRadius:"50%",fontSize:12,fontWeight:700,display:"flex",alignItems:"center",justifyContent:"center"}}>{alertCount}</div>
+          )}
+          <div style={{fontSize:50,marginBottom:16}}>🔑</div>
+          <div style={{fontFamily:"'Playfair Display',serif",fontSize:22,fontWeight:700,marginBottom:10,color:"#f5f0e8"}}>Je suis l'hôte</div>
+          <div style={{fontSize:14,color:"#666",lineHeight:1.6}}>Gérer mon stock et les commandes</div>
+        </div>
+      </div>
+      {showPin&&(
+        <div style={{position:"fixed",inset:0,background:"rgba(0,0,0,.88)",display:"flex",alignItems:"center",justifyContent:"center",zIndex:200,padding:24}}>
+          <div style={{background:"#111",border:"1px solid #d4af37",borderRadius:24,padding:"36px 32px",width:"100%",maxWidth:340,textAlign:"center"}}>
+            <div style={{fontSize:36,marginBottom:14}}>🔒</div>
+            <h2 style={{fontFamily:"'Playfair Display',serif",color:"#d4af37",fontSize:20,marginBottom:6}}>Accès Hôte</h2>
+            <p style={{color:"#555",fontSize:13,marginBottom:24}}>Code PIN : <strong style={{color:"#d4af37"}}>{HOST_PIN}</strong></p>
+            <input type="password" value={pin} maxLength={6} onChange={e=>{setPin(e.target.value);setPinErr(false);}} onKeyDown={e=>e.key==="Enter"&&tryPin()} placeholder="••••"
+              style={{width:"100%",background:"#0a0a0a",border:`1px solid ${pinErr?"#c45":"#252515"}`,borderRadius:12,padding:"14px",color:"#fff",fontSize:26,textAlign:"center",letterSpacing:"0.35em",marginBottom:pinErr?8:18,transition:"border-color .2s",animation:pinErr?"pinShake .4s ease":"none"}}/>
+            {pinErr&&<div style={{color:"#c45",fontSize:13,marginBottom:14}}>Code incorrect</div>}
+            <div style={{display:"flex",gap:10}}>
+              <button onClick={()=>{setShowPin(false);setPin("");setPinErr(false);}} style={{...bdark,flex:1}}>Annuler</button>
+              <button onClick={tryPin} style={{...bgold,flex:2}}>Accéder →</button>
+            </div>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}
+
+function BackBtn({onClick}) {
+  return(
+    <button onClick={onClick} style={{position:"fixed",top:14,left:14,background:"rgba(0,0,0,.6)",backdropFilter:"blur(8px)",border:"1px solid #2a2010",color:"#888",borderRadius:30,padding:"8px 16px",fontSize:13,cursor:"pointer",zIndex:100}}>
+      ← Accueil
+    </button>
+  );
+}
